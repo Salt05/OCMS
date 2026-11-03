@@ -408,6 +408,8 @@ async function processAndPersistMessage(
 
     const attachments = extractAttachments(msg.data?.msgType, rawContent);
 
+    const quote = msg.data?.quote || msg.quote || (typeof msg.data?.content === 'object' ? msg.data?.content?.quote : undefined);
+
     const result = await handleIncomingMessage({
       accountId,
       senderUid,
@@ -423,6 +425,7 @@ async function processAndPersistMessage(
       groupName,
       groupAvatarUrl,
       attachments,
+      quote,
     });
 
     if (result) {

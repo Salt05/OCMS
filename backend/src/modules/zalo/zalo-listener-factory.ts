@@ -194,6 +194,8 @@ export function attachZaloListener(ctx: ListenerContext): void {
       const content =
         typeof rawContent === 'string' ? rawContent : JSON.stringify(rawContent || '');
 
+      const quote = message.data?.quote || message.quote || (typeof message.data?.content === 'object' ? message.data?.content?.quote : undefined);
+
       const result = await handleIncomingMessage({
         accountId,
         senderUid,
@@ -209,6 +211,7 @@ export function attachZaloListener(ctx: ListenerContext): void {
         groupName,
         groupAvatarUrl,
         attachments: extractAttachments(message.data?.msgType, rawContent),
+        quote,
       });
 
       if (result) {

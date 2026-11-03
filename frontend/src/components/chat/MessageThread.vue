@@ -631,12 +631,12 @@
               </div>
 
               <!-- Quote Block -->
-              <div v-if="msg.replyTo" class="quoted-message-box pa-2 mb-2 rounded text-caption border-l-2">
+              <div v-if="getQuotedMessage(msg)" class="quoted-message-box pa-2 mb-2 rounded text-caption border-l-2">
                 <div class="font-weight-bold text-caption text-truncate text-warning">
-                  {{ msg.replyTo.senderName || 'Khách hàng' }}
+                  {{ getQuotedMessage(msg)?.senderName || 'Khách hàng' }}
                 </div>
                 <div class="text-truncate text-grey-darken-2" style="font-size: 0.75rem;">
-                  {{ msg.replyTo.content }}
+                  {{ getQuotedMessage(msg)?.content }}
                 </div>
               </div>
 
@@ -3694,6 +3694,23 @@ async function downloadFile(url: string, filename: string) {
 }
 
 /** Extract image URL following 3-Tier priority: Zalo CDN -> Máy chủ (VM) -> NAS */
+/** Lấy thông tin tin nhắn được trích dẫn (replyTo hoặc từ quote attachment) */
+function getQuotedMessage(msg: Message | any) {
+  if (!msg) return null;
+  if (msg.replyTo) return msg.replyTo;
+  if (Array.isArray(msg.attachments)) {
+    const qAtt = msg.attachments.find((a: any) => a && (a.quote || a.qmsg));
+    const q = qAtt?.quote || qAtt;
+    if (q && (q.msg || q.fromD)) {
+      return {
+        senderName: q.fromD || 'Khách hàng',
+        content: q.msg || '',
+      };
+    }
+  }
+  return null;
+}
+
 function getImageUrl(msg: Message): string | null {
   if (!msg || !msg.id) return null;
   if (isVideoMessage(msg) || isContactCardMessage(msg)) return null;

@@ -27,6 +27,7 @@ export interface IncomingMessage {
   groupName?: string;       // group name if group message
   groupAvatarUrl?: string;  // group avatar url if group message
   attachments?: any[];
+  quote?: any;
 }
 
 export interface HandleMessageResult {
@@ -231,9 +232,86 @@ export async function handleIncomingMessage(
       attachments.push({ cliMsgId: msg.cliMsgId });
     }
 
-    const replyToId = pendingReplies.get(conversation.id) || null;
+    let quoteData = msg.quote;
+    if (typeof quoteData === 'string') {
+      try {
+        quoteData = JSON.parse(quoteData);
+      } catch {}
+    }
+
+    if (quoteData && typeof quoteData === 'object') {
+      attachments.push({ quote: quoteData });
+    }
+
+    let replyToId = pendingReplies.get(conversation.id) || null;
     if (replyToId) {
       pendingReplies.delete(conversation.id);
+    } else if (quoteData && typeof quoteData === 'object') {
+      const quoteGlobalId = quoteData.globalMsgId ?? quoteData.msgId ?? quoteData.gMsgID;
+      const quoteCliId = quoteData.cliMsgId ?? quoteData.cMsgID ?? quoteData.cMsgId;
+
+      const orConditions = [];
+      if (quoteGlobalId && String(quoteGlobalId) !== '0') {
+        orConditions.push({ zaloMsgId: String(quoteGlobalId) });
+      }
+      if (quoteCliId && String(quoteCliId) !== '0') {
+        orConditions.push({ zaloMsgId: String(quoteCliId) });
+      }
+
+      let parentMsg = null;
+      if (orConditions.length > 0) {
+        parentMsg = await prisma.message.findFirst({
+          where: {
+            conversationId: conversation.id,
+            OR: orConditions,
+          },
+          select: { id: true },
+        });
+      }
+
+      // Fallback: match by exact content in the same conversation
+      if (!parentMsg && typeof quoteData.msg === 'string' && quoteData.msg.trim()) {
+        parentMsg = await prisma.message.findFirst({
+          where: {
+            conversationId: conversation.id,
+            content: quoteData.msg.trim(),
+          },
+          orderBy: { sentAt: 'desc' },
+          select: { id: true },
+        });
+      }
+
+      if (parentMsg) {
+        replyToId = parentMsg.id;
+      } else if (quoteGlobalId || (typeof quoteData.msg === 'string' && quoteData.msg.trim())) {
+        // Create synthetic parent message if not yet synced in DB
+        try {
+          const synthZaloMsgId = quoteGlobalId && String(quoteGlobalId) !== '0'
+            ? String(quoteGlobalId)
+            : (quoteCliId && String(quoteCliId) !== '0' ? String(quoteCliId) : null);
+          const synthSentAt = quoteData.ts ? new Date(Number(quoteData.ts)) : new Date(msg.timestamp - 1000);
+          const synthSenderUid = quoteData.ownerId ? String(quoteData.ownerId) : null;
+          const isSynthSelf = Boolean(synthSenderUid && synthSenderUid === msg.senderUid && msg.isSelf);
+
+          const createdParent = await prisma.message.create({
+            data: {
+              id: randomUUID(),
+              conversationId: conversation.id,
+              zaloMsgId: synthZaloMsgId,
+              senderType: isSynthSelf ? 'self' : 'contact',
+              senderUid: synthSenderUid,
+              senderName: quoteData.fromD || (isSynthSelf ? account.displayName : 'Khách hàng'),
+              content: quoteData.msg || '',
+              contentType: 'text',
+              sentAt: synthSentAt,
+            },
+            select: { id: true },
+          });
+          replyToId = createdParent.id;
+        } catch (synthErr) {
+          logger.warn('[message-handler] Failed to create synthetic quote parent message:', synthErr);
+        }
+      }
     }
 
     const pendingSender = pendingSenders.get(conversation.id);
