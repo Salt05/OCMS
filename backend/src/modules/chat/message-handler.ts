@@ -355,6 +355,7 @@ export async function handleIncomingMessage(
             senderName: true,
             content: true,
             contentType: true,
+            attachments: true,
             isNote: true,
           },
         },

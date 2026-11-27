@@ -56,6 +56,7 @@ export interface Message {
   id: string;
   content: string | null;
   contentType: string;
+  attachments?: any[];
   senderType: string;
   senderName: string | null;
   senderUid?: string | null;
@@ -70,6 +71,7 @@ export interface Message {
     senderName: string | null;
     content: string | null;
     contentType: string;
+    attachments?: any[];
     isNote?: boolean;
   } | null;
   repliedBy?: {
@@ -468,6 +470,7 @@ export function useChat() {
           senderName: parent.senderName,
           content: parent.content,
           contentType: parent.contentType,
+          attachments: parent.attachments,
           isNote: parent.isNote,
         };
       }

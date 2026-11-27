@@ -453,6 +453,7 @@ export async function chatRoutes(app: FastifyInstance) {
                   senderName: true,
                   content: true,
                   contentType: true,
+                  attachments: true,
                   isNote: true,
                 },
               },
@@ -652,6 +653,7 @@ export async function chatRoutes(app: FastifyInstance) {
                   senderName: true,
                   content: true,
                   contentType: true,
+                  attachments: true,
                   isNote: true,
                 },
               },
@@ -749,13 +751,41 @@ export async function chatRoutes(app: FastifyInstance) {
               where: { id: replyToId }
             });
             if (parentMsg && parentMsg.zaloMsgId) {
+              const ZALO_MSG_TYPE_MAP: Record<string, string> = {
+                text: 'webchat',
+                image: 'chat.photo',
+                video: 'chat.video.msg',
+                file: 'share.file',
+                document: 'share.file',
+                voice: 'chat.voice',
+                sticker: 'chat.sticker',
+                gif: 'chat.gif',
+                link: 'chat.link',
+                location: 'chat.location.new',
+              };
+              const zaloMsgType = ZALO_MSG_TYPE_MAP[parentMsg.contentType] || 'webchat';
+              let quoteContent: any = parentMsg.content || '';
+              if (zaloMsgType !== 'webchat') {
+                if (typeof quoteContent === 'string' && quoteContent.trim().startsWith('{')) {
+                  try {
+                    quoteContent = JSON.parse(quoteContent);
+                  } catch {}
+                } else if (zaloMsgType === 'chat.photo') {
+                  const atts = Array.isArray(parentMsg.attachments) ? (parentMsg.attachments as any[]) : [];
+                  const imgAtt = atts.find((a) => a && typeof a === 'object' && (a.url || a.href || a.originalUrl));
+                  const imgUrl = (typeof quoteContent === 'string' && quoteContent.startsWith('http') ? quoteContent : '') || imgAtt?.originalUrl || imgAtt?.url || imgAtt?.href || '';
+                  if (imgUrl) {
+                    quoteContent = { title: '', description: '', href: imgUrl, thumb: imgUrl };
+                  }
+                }
+              }
               quotePayload = {
-                content: parentMsg.content || '',
-                msgType: parentMsg.contentType === 'text' ? 'normal' : parentMsg.contentType,
+                content: quoteContent,
+                msgType: zaloMsgType,
                 propertyExt: undefined,
                 uidFrom: parentMsg.senderUid,
                 msgId: parentMsg.zaloMsgId,
-                cliMsgId: parentMsg.zaloMsgId,
+                cliMsgId: getMessageCliMsgId(parentMsg) || parentMsg.zaloMsgId,
                 ts: String(parentMsg.sentAt.getTime()),
                 ttl: 0
               };

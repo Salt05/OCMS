@@ -353,8 +353,12 @@
           </div>
 
           <div
+            :id="`chat-msg-${msg.id}`"
             class="mb-3 d-flex message-row-wrapper align-center"
-            :class="isBulkMode ? 'justify-space-between w-100' : (msg.senderType === 'self' ? 'justify-end' : 'justify-start')"
+            :class="[
+              isBulkMode ? 'justify-space-between w-100' : (msg.senderType === 'self' ? 'justify-end' : 'justify-start'),
+              highlightedMsgId === msg.id ? 'quote-highlight-flash' : ''
+            ]"
           >
             <!-- Bulk message action group (anchored to the far left) -->
             <div
@@ -631,12 +635,27 @@
               </div>
 
               <!-- Quote Block -->
-              <div v-if="getQuotedMessage(msg)" class="quoted-message-box pa-2 mb-2 rounded text-caption border-l-2">
-                <div class="font-weight-bold text-caption text-truncate text-warning">
-                  {{ getQuotedMessage(msg)?.senderName || 'Khách hàng' }}
-                </div>
-                <div class="text-truncate text-grey-darken-2" style="font-size: 0.75rem;">
-                  {{ getQuotedMessage(msg)?.content }}
+              <div
+                v-if="getQuotedMessage(msg)"
+                class="quoted-message-box pa-2 mb-2 rounded text-caption border-l-2 d-flex align-center gap-2"
+                :class="{ 'cursor-pointer': hasQuotedTarget(msg) }"
+                @click.stop="scrollToQuotedMessage(msg)"
+              >
+                <img
+                  v-if="getQuotedMessage(msg)?.imageUrl && !failedQuoteImages[msg.id]"
+                  :src="getQuotedMessage(msg)!.imageUrl!"
+                  alt="Hình ảnh"
+                  class="quoted-message-thumb rounded flex-shrink-0"
+                  loading="lazy"
+                  @error="failedQuoteImages[msg.id] = true"
+                />
+                <div class="min-w-0 flex-grow-1">
+                  <div class="font-weight-bold text-caption text-truncate text-warning">
+                    {{ getQuotedMessage(msg)?.senderName || 'Khách hàng' }}
+                  </div>
+                  <div class="text-truncate text-grey-darken-2" style="font-size: 0.75rem;">
+                    {{ getQuotedMessage(msg)?.content }}
+                  </div>
                 </div>
               </div>
 
@@ -1447,13 +1466,19 @@
         <!-- Quote Reply Preview Bar -->
         <v-expand-transition>
           <div v-if="replyingToMessage" class="px-3 py-2 border-b bg-surface d-flex align-center justify-space-between">
-            <div class="d-flex align-center flex-grow-1 text-truncate border-l-3 pl-2" style="border-left: 3px solid #ff9800;">
+            <div class="d-flex align-center flex-grow-1 text-truncate border-l-3 pl-2 gap-2" style="border-left: 3px solid #ff9800;">
+              <img
+                v-if="getQuotedMessage({ replyTo: replyingToMessage })?.imageUrl"
+                :src="getQuotedMessage({ replyTo: replyingToMessage })!.imageUrl!"
+                alt="Hình ảnh"
+                class="quoted-message-thumb rounded flex-shrink-0"
+              />
               <div class="text-truncate">
                 <div class="text-caption font-weight-bold text-warning">
                   Đang trả lời {{ replyingToMessage.senderName || 'Khách hàng' }}
                 </div>
                 <div class="text-caption text-grey-darken-1 text-truncate" style="max-width: 500px;">
-                  {{ replyingToMessage.content }}
+                  {{ getQuotedMessage({ replyTo: replyingToMessage })?.content || replyingToMessage.content }}
                 </div>
               </div>
             </div>
@@ -3694,21 +3719,130 @@ async function downloadFile(url: string, filename: string) {
 }
 
 /** Extract image URL following 3-Tier priority: Zalo CDN -> Máy chủ (VM) -> NAS */
-/** Lấy thông tin tin nhắn được trích dẫn (replyTo hoặc từ quote attachment) */
-function getQuotedMessage(msg: Message | any) {
-  if (!msg) return null;
-  if (msg.replyTo) return msg.replyTo;
-  if (Array.isArray(msg.attachments)) {
-    const qAtt = msg.attachments.find((a: any) => a && (a.quote || a.qmsg));
-    const q = qAtt?.quote || qAtt;
-    if (q && (q.msg || q.fromD)) {
-      return {
-        senderName: q.fromD || 'Khách hàng',
-        content: q.msg || '',
-      };
+const failedQuoteImages = ref<Record<string, boolean>>({});
+const highlightedMsgId = ref<string | null>(null);
+let highlightTimer: ReturnType<typeof setTimeout> | null = null;
+
+function findQuotedTargetMessage(msg: Message | any): Message | undefined {
+  const quoted = getQuotedMessage(msg);
+  if (!quoted) return undefined;
+  if (quoted.replyToId) {
+    const byId = visibleMessages.value.find((m) => m.id === quoted.replyToId);
+    if (byId) return byId;
+  }
+  if (quoted.zaloMsgId) {
+    const targetZaloId = String(quoted.zaloMsgId);
+    return visibleMessages.value.find((m) => m.zaloMsgId === targetZaloId);
+  }
+  return undefined;
+}
+
+function hasQuotedTarget(msg: Message | any): boolean {
+  return Boolean(findQuotedTargetMessage(msg));
+}
+
+function scrollToQuotedMessage(msg: Message | any) {
+  const target = findQuotedTargetMessage(msg);
+  if (!target) return;
+  const el = document.getElementById(`chat-msg-${target.id}`);
+  if (!el) return;
+  el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  highlightedMsgId.value = target.id;
+  if (highlightTimer) clearTimeout(highlightTimer);
+  highlightTimer = setTimeout(() => {
+    highlightedMsgId.value = null;
+  }, 1500);
+}
+
+function extractQuoteImageInfo(rawContent: string, attach?: any): { imageUrl: string; fullImageUrl: string; caption: string | null } | null {
+  const candidates: any[] = [];
+  if (typeof rawContent === 'string' && rawContent.trim()) {
+    const trimmed = rawContent.trim();
+    if (trimmed.startsWith('{')) {
+      try {
+        candidates.push(JSON.parse(trimmed));
+      } catch {}
+    } else if (trimmed.startsWith('http') && isImageUrlPath(trimmed) && !isZaloFileUrl(trimmed)) {
+      return { imageUrl: trimmed, fullImageUrl: trimmed, caption: null };
+    }
+  }
+  if (attach) {
+    if (typeof attach === 'string' && attach.trim().startsWith('{')) {
+      try {
+        candidates.push(JSON.parse(attach.trim()));
+      } catch {}
+    } else if (typeof attach === 'object') {
+      candidates.push(attach);
+    }
+  }
+
+  for (const p of candidates) {
+    if (!p || typeof p !== 'object' || isVideoPayload(p)) continue;
+    const href = typeof p.href === 'string' ? p.href : '';
+    const hdUrl = typeof p.hdUrl === 'string' ? p.hdUrl : '';
+    const url = typeof p.url === 'string' ? p.url : '';
+    const thumb = typeof p.thumb === 'string' ? p.thumb : '';
+    const bestFull = hdUrl || href || url || thumb;
+    const bestThumb = thumb || href || hdUrl || url;
+    if (!bestThumb || !bestThumb.startsWith('http') || isZaloFileUrl(bestThumb) || isZaloFileUrl(href)) continue;
+
+    const looksLikeImage =
+      isImageUrlPath(href) ||
+      isImageUrlPath(hdUrl) ||
+      isImageUrlPath(url) ||
+      isImageUrlPath(thumb) ||
+      (Boolean(thumb) && !p.title && (bestThumb.includes('zdn.vn') || href.includes('zdn.vn')));
+
+    if (looksLikeImage) {
+      const caption = getImageCaption({ content: JSON.stringify(p) } as Message);
+      return { imageUrl: bestThumb, fullImageUrl: bestFull, caption };
     }
   }
   return null;
+}
+
+/** Lấy thông tin tin nhắn được trích dẫn (replyTo hoặc từ quote attachment) */
+function getQuotedMessage(msg: Message | any) {
+  if (!msg) return null;
+  const replyTo = msg.replyTo;
+  const qAtt = Array.isArray(msg.attachments) ? msg.attachments.find((a: any) => a && (a.quote || a.qmsg)) : null;
+  const q = qAtt?.quote || qAtt;
+  if (!replyTo && !(q && (q.msg || q.fromD || q.attach))) return null;
+
+  const senderName = replyTo?.senderName || q?.fromD || 'Khách hàng';
+  const rawContent = replyTo?.content ?? q?.msg ?? '';
+
+  let imageUrl: string | null = null;
+  let fullImageUrl: string | null = null;
+  let displayContent = typeof rawContent === 'string' ? rawContent : '';
+
+  if (replyTo && (replyTo.contentType === 'image' || Array.isArray(replyTo.attachments))) {
+    const cdnUrl = getZaloCdnImageUrl(replyTo as any);
+    const srvUrl = getServerImageUrl(replyTo as any);
+    fullImageUrl = cdnUrl || srvUrl;
+    imageUrl = fullImageUrl;
+  }
+
+  const parsedQuoteImg = extractQuoteImageInfo(displayContent, q?.attach);
+  if (parsedQuoteImg) {
+    imageUrl = imageUrl || parsedQuoteImg.imageUrl;
+    fullImageUrl = fullImageUrl || parsedQuoteImg.fullImageUrl;
+    displayContent = parsedQuoteImg.caption || '[Hình ảnh]';
+  } else if (imageUrl) {
+    const trimmed = displayContent.trim();
+    if (!trimmed || trimmed.startsWith('{') || isImageUrlPath(trimmed)) {
+      displayContent = (replyTo ? getImageCaption(replyTo as any) : null) || '[Hình ảnh]';
+    }
+  }
+
+  return {
+    senderName,
+    content: displayContent,
+    imageUrl,
+    fullImageUrl,
+    replyToId: replyTo?.id || msg.replyToId || null,
+    zaloMsgId: q?.globalMsgId ?? q?.msgId ?? q?.cliMsgId ?? null,
+  };
 }
 
 function getImageUrl(msg: Message): string | null {
@@ -5294,6 +5428,17 @@ watch(() => props.messages.length, async (newLen, oldLen) => {
 .v-theme--dark .quoted-message-box {
   background-color: rgba(0, 104, 255, 0.15) !important;
   border-left: 3px solid #38bdf8 !important;
+}
+
+.quoted-message-thumb {
+  width: 40px;
+  height: 40px;
+  object-fit: cover;
+}
+
+.quote-highlight-flash .message-bubble {
+  box-shadow: 0 0 0 2px #0068ff, 0 4px 16px rgba(0, 104, 255, 0.25) !important;
+  transition: box-shadow 0.3s ease;
 }
 
 /* ── Chat Messages Area Background ── */
