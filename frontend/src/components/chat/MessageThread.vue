@@ -3833,6 +3833,13 @@ function getQuotedMessage(msg: Message | any) {
     if (!trimmed || trimmed.startsWith('{') || isImageUrlPath(trimmed)) {
       displayContent = (replyTo ? getImageCaption(replyTo as any) : null) || '[Hình ảnh]';
     }
+  } else if (displayContent.trim().startsWith('{')) {
+    try {
+      const p = JSON.parse(displayContent.trim());
+      if (p && typeof p === 'object' && (p.action === 'rtf' || replyTo?.contentType === 'rich')) {
+        displayContent = p.title || p.description || displayContent;
+      }
+    } catch {}
   }
 
   return {
@@ -3979,7 +3986,7 @@ function getFileInfo(msg: Message): ChatFileInfo | null {
   if (isVideoMessage(msg)) return null;
   if (getImageUrl(msg)) return null;
   if (isCallMessage(msg)) return null;
-  if (msg.contentType === 'call') return null;
+  if (msg.contentType === 'call' || msg.contentType === 'rich') return null;
   if (isReminderMessage(msg)) return null;
   if (isBankCardMessage(msg)) return null;
   if (isContactCardMessage(msg)) return null;
@@ -4001,6 +4008,7 @@ function getFileInfo(msg: Message): ChatFileInfo | null {
     try {
       const p = JSON.parse(msg.content);
       if (
+        p.action === 'rtf' ||
         p.title === 'sendBubbleMessage' ||
         p.action?.includes('call') ||
         p.action === 'recommened.calltime' ||
